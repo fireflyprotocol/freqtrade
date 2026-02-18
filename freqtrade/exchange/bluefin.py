@@ -7,11 +7,11 @@ from typing import Any
 
 import ccxt
 
-from freqtrade.constants import BuySell
+from freqtrade.constants import BidAsk, BuySell, EntryExit
 from freqtrade.enums import MarginMode, TradingMode
 from freqtrade.exceptions import ExchangeError
 from freqtrade.exchange import Exchange
-from freqtrade.exchange.exchange_types import CcxtOrder, FtHas
+from freqtrade.exchange.exchange_types import CcxtOrder, FtHas, Ticker
 from freqtrade.util.datetime_helpers import dt_from_ts
 
 
@@ -65,6 +65,15 @@ class Bluefin(Exchange):
     def _lev_prep(self, pair: str, leverage: float, side: BuySell, accept_fail: bool = False):
         if self.trading_mode != TradingMode.SPOT:
             self.set_margin_mode(pair, self.margin_mode, params={"leverage": int(leverage)})
+
+    def _get_rate_from_ticker(
+        self, side: EntryExit, ticker: Ticker, conf_strategy: dict, price_side: BidAsk
+    ) -> float | None:
+        rate = super()._get_rate_from_ticker(side, ticker, conf_strategy, price_side)
+        if rate is None and ticker.get("last"):
+            logger.info("Bluefin: %s unavailable, falling back to last price", price_side)
+            return ticker["last"]
+        return rate
 
     def _adjust_order_average(self, order: dict) -> dict:
         """
