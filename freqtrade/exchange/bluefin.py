@@ -3,6 +3,9 @@
 import logging
 from copy import deepcopy
 from datetime import datetime
+from typing import Any
+
+import ccxt
 
 from freqtrade.constants import BuySell
 from freqtrade.enums import MarginMode, TradingMode
@@ -49,6 +52,15 @@ class Bluefin(Exchange):
         (TradingMode.FUTURES, MarginMode.ISOLATED),
         (TradingMode.FUTURES, MarginMode.CROSS),
     ]
+
+    def _init_ccxt(
+        self, exchange_config: dict[str, Any], sync: bool, ccxt_kwargs: dict[str, Any]
+    ) -> ccxt.Exchange:
+        api = super()._init_ccxt(exchange_config, sync, ccxt_kwargs)
+        if exchange_config.get("sandbox", False):
+            api.set_sandbox_mode(True)
+            logger.info("Bluefin sandbox mode enabled (staging URLs)")
+        return api
 
     def _lev_prep(self, pair: str, leverage: float, side: BuySell, accept_fail: bool = False):
         if self.trading_mode != TradingMode.SPOT:
