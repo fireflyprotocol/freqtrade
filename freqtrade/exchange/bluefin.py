@@ -1,0 +1,106 @@
+"""Bluefin exchange subclass"""
+
+import logging
+from copy import deepcopy
+from datetime import datetime
+
+from freqtrade.constants import BuySell
+from freqtrade.enums import MarginMode, TradingMode
+from freqtrade.exceptions import ExchangeError
+from freqtrade.exchange import Exchange
+from freqtrade.exchange.exchange_types import CcxtOrder, FtHas
+from freqtrade.util.datetime_helpers import dt_from_ts
+
+
+logger = logging.getLogger(__name__)
+
+
+class Bluefin(Exchange):
+    """Bluefin exchange class.
+    Contains adjustments needed for Freqtrade to work with this exchange.
+
+    Bluefin is a Sui-based DEX with USDC-settled linear perps only (no spot).
+    Architecturally similar to Hyperliquid: wallet auth (Sui Ed25519),
+    leverage set per-order, order average price reconstructed from trades.
+    """
+
+    _ft_has: FtHas = {
+        "ohlcv_has_history": False,
+        "l2_limit_range": [20],
+        "trades_has_history": False,
+        "tickers_have_bid_ask": False,
+        "stoploss_on_exchange": False,
+        "exchange_has_overrides": {"fetchTrades": False},
+        "marketOrderRequiresPrice": True,
+        "download_data_parallel_quick": False,
+        "ws_enabled": False,
+    }
+    _ft_has_futures: FtHas = {
+        "stoploss_on_exchange": True,
+        "stoploss_order_types": {"limit": "limit"},
+        "stoploss_blocks_assets": False,
+        "stop_price_prop": "stopPrice",
+        "funding_fee_candle_limit": 500,
+        "uses_leverage_tiers": True,
+        "mark_ohlcv_price": "futures",
+    }
+
+    _supported_trading_mode_margin_pairs: list[tuple[TradingMode, MarginMode]] = [
+        (TradingMode.FUTURES, MarginMode.ISOLATED),
+        (TradingMode.FUTURES, MarginMode.CROSS),
+    ]
+
+    def _lev_prep(self, pair: str, leverage: float, side: BuySell, accept_fail: bool = False):
+        if self.trading_mode != TradingMode.SPOT:
+            self.set_margin_mode(pair, self.margin_mode, params={"leverage": int(leverage)})
+
+    def _adjust_order_average(self, order: dict) -> dict:
+        """
+        Bluefin's fetchOrder reconstructs filled orders from trades but may not
+        populate `average` in all cases. Fetch trades and compute weighted average.
+        """
+        if (
+            order["average"] is None
+            and order["status"] in ("canceled", "closed")
+            and order["filled"] > 0
+        ):
+            trades = self.get_trades_for_order(
+                order["id"], order["symbol"], since=dt_from_ts(order["timestamp"])
+            )
+            if trades:
+                total_amount = sum(t["amount"] for t in trades)
+                order["average"] = (
+                    sum(t["price"] * t["amount"] for t in trades) / total_amount
+                    if total_amount
+                    else None
+                )
+        return order
+
+    def fetch_order(self, order_id: str, pair: str, params: dict | None = None) -> CcxtOrder:
+        order = super().fetch_order(order_id, pair, params)
+        order = self._adjust_order_average(order)
+        self._log_exchange_response("fetch_order2", order)
+        return order
+
+    def fetch_orders(
+        self, pair: str, since: datetime, params: dict | None = None
+    ) -> list[CcxtOrder]:
+        orders = super().fetch_orders(pair, since, params)
+        for idx, order in enumerate(deepcopy(orders)):
+            orders[idx] = self._adjust_order_average(order)
+        self._log_exchange_response("fetch_orders2", orders)
+        return orders
+
+    def get_funding_fees(
+        self, pair: str, amount: float, is_short: bool, open_date: datetime
+    ) -> float:
+        """
+        Bluefin has fetchFundingRateHistory but not fetchFundingHistory.
+        Calculate funding fees from rate history and mark prices.
+        """
+        if self.trading_mode == TradingMode.FUTURES:
+            try:
+                return self._fetch_and_calculate_funding_fees(pair, amount, is_short, open_date)
+            except ExchangeError:
+                logger.warning(f"Could not update funding fees for {pair}.")
+        return 0.0
