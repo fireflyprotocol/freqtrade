@@ -57,6 +57,7 @@ SUPPORTED_EXCHANGES = [
     "binanceusdm",
     "bingx",
     "bitmart",
+    "bluefin",
     "bitget",
     "bybit",
     "gate",
