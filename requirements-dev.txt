@@ -21,7 +21,7 @@ isort==8.0.1
 time-machine==3.2.0
 
 # Convert jupyter notebooks to markdown documents
-nbconvert==7.17.0
+nbconvert==7.17.1
 
 # mypy types
 scipy-stubs==1.17.1.0  # keep in sync with `scipy` in `requirements-hyperopt.txt`
